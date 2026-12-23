@@ -1,0 +1,216 @@
+"""Draw the backgammon board and handle player clicks."""
+
+import tkinter as tk
+from game.board import BLACK, WHITE
+from game.rules import get_legal_moves
+
+
+class BoardView:
+    """Handle the game window, board drawing, and player turns."""
+
+    def __init__(self, root, board):
+        """Set up the window, canvas, buttons, and starting game state."""
+        self.root = root
+        self.board = board
+        self.root.title("Backgammon")
+
+        self.current_player = WHITE
+        self.selected_start = None
+        self.legal_moves = []
+
+        self.canvas = tk.Canvas(
+            root, width=820, height=500, bg="#d9b38c", highlightthickness=0
+        )
+        self.canvas.pack(padx=10, pady=10)
+        self.canvas.bind("<Button-1>", self.on_canvas_click)
+
+        controls = tk.Frame(root)
+        controls.pack(pady=5)
+
+        self.roll_btn = tk.Button(
+            controls, text="Roll Dice", command=self.handle_roll_dice
+        )
+        self.roll_btn.pack(side=tk.LEFT, padx=10)
+
+        self.status_label = tk.Label(controls, text="", font=("Arial", 11))
+        self.status_label.pack(side=tk.LEFT, padx=10)
+
+        self.draw_board()
+
+    def handle_roll_dice(self):
+        """Roll the dice, find legal moves, and update the display."""
+        self.board.roll_dice()
+        self.selected_start = None
+        self.legal_moves = get_legal_moves(self.board, self.current_player)
+        self.update_status()
+        self.draw_board()
+
+    def update_status(self):
+        """Show the current turn, dice, and remaining moves on screen."""
+        name = "White" if self.current_player == WHITE else "Black"
+        dice_text = str(self.board.dice) if self.board.dice else "None"
+        left_text = str(self.board.moves_left)
+        self.status_label.config(
+            text=f"Turn: {name} | Dice: {dice_text} | Moves left: {left_text}"
+        )
+
+    def get_point_x(self, index):
+        """Calculate the left x position on the canvas for a point."""
+        if 12 <= index <= 17:
+            return 20 + (index - 12) * 55
+        if 18 <= index <= 23:
+            return 20 + 6 * 55 + 50 + (index - 18) * 55
+        if 6 <= index <= 11:
+            return 20 + (11 - index) * 55
+        return 20 + 6 * 55 + 50 + (5 - index) * 55
+
+    def get_valid_destinations(self):
+        """List all points the selected checker can legally move to."""
+        targets = []
+        if self.selected_start is None:
+            return targets
+        for start, end, _ in self.legal_moves:
+            if start == self.selected_start and end not in targets:
+                targets.append(end)
+        return targets
+
+    def on_canvas_click(self, click):
+        """Select a checker or move it to the clicked destination."""
+        if not self.legal_moves:
+            return
+
+        clicked = self.pixel_to_location(click.x, click.y)
+        if clicked is None:
+            return
+
+        destinations = self.get_valid_destinations()
+        if self.selected_start is not None and clicked in destinations:
+            for start, end, die in self.legal_moves:
+                if start == self.selected_start and end == clicked:
+                    self.board.make_move(self.current_player, start, end, die)
+                    break
+            self.selected_start = None
+            self.legal_moves = get_legal_moves(
+                self.board, self.current_player
+            )
+            self.update_status()
+            self.draw_board()
+            return
+
+        has_move = False
+        for start, end, die in self.legal_moves:
+            if start == clicked:
+                has_move = True
+                break
+
+        self.selected_start = clicked if has_move else None
+        self.draw_board()
+
+    def pixel_to_location(self, x, y):
+        """Convert click x,y coordinates to a point, bar, or tray."""
+        bar_x = 20 + 6 * 55
+        if bar_x <= x <= bar_x + 50:
+            return -1
+
+        off_x = 20 + 12 * 55 + 50
+        if off_x <= x <= off_x + 70:
+            return 24
+
+        is_top = y < 250
+        for i in range(24):
+            if (i >= 12) != is_top:
+                continue
+            px = self.get_point_x(i)
+            if px <= x <= px + 55:
+                return i
+        return None
+
+    def draw_board(self):
+        """Refresh the entire board using the latest game state."""
+        self.canvas.delete("all")
+        bar_x = 20 + 6 * 55
+        off_x = 20 + 12 * 55 + 50
+
+        self.canvas.create_rectangle(
+            bar_x, 10, bar_x + 50, 490, fill="#a0522d", outline="#5c3a21"
+        )
+        self.canvas.create_rectangle(
+            off_x, 10, off_x + 70, 490, fill="#a0522d", outline="#5c3a21"
+        )
+
+        destinations = self.get_valid_destinations()
+        if 24 in destinations:
+            self.canvas.create_rectangle(
+                off_x, 10, off_x + 70, 490, fill="#90ee90", outline="#228b22"
+            )
+
+        for i in range(24):
+            self.draw_point(i, i in destinations)
+
+        self.draw_bar_and_off()
+
+    def draw_point(self, index, is_dest):
+        """Draw one triangle and stack its checkers on top."""
+        x = self.get_point_x(index)
+        is_top = index >= 12
+
+        if is_dest:
+            color = "#66cc66"
+        elif self.selected_start == index:
+            color = "#ffd966"
+        else:
+            color = "#a0522d" if index % 2 == 0 else "#f5deb3"
+
+        if is_top:
+            coords = [x, 10, x + 55, 10, x + 27, 210]
+        else:
+            coords = [x, 490, x + 55, 490, x + 27, 290]
+
+        self.canvas.create_polygon(coords, fill=color, outline="#5c3a21")
+
+        count = self.board.points[index]
+        if count != 0:
+            owner = WHITE if count > 0 else BLACK
+            total = abs(count)
+            shown = min(total, 5)
+            for step in range(shown):
+                cy = 32 + step * 36 if is_top else 468 - step * 36
+                label = str(total) if (step == 4 and total > 5) else ""
+                self.draw_checker(x + 27, cy, owner, label)
+
+    def draw_bar_and_off(self):
+        """Draw checkers on the bar and the bear off counts."""
+        bar_x = 20 + 6 * 55 + 25
+        if self.selected_start == -1:
+            self.canvas.create_rectangle(
+                bar_x - 25, 10, bar_x + 25, 490, fill="#ffd966", outline=""
+            )
+
+        if self.board.bar[WHITE] > 0:
+            self.draw_checker(bar_x, 210, WHITE, str(self.board.bar[WHITE]))
+        if self.board.bar[BLACK] > 0:
+            self.draw_checker(bar_x, 290, BLACK, str(self.board.bar[BLACK]))
+
+        off_x = 20 + 12 * 55 + 85
+        self.canvas.create_text(
+            off_x,
+            40,
+            text=f"Black Off\n{self.board.bear_off[BLACK]}",
+            fill="#ffffff",
+        )
+        self.canvas.create_text(
+            off_x,
+            460,
+            text=f"White Off\n{self.board.bear_off[WHITE]}",
+            fill="#ffffff",
+        )
+
+    def draw_checker(self, cx, cy, owner, text=""):
+        """Draw a checker circle and show the count if provided."""
+        fill = "#ffffff" if owner == WHITE else "#222222"
+        text_color = "#000000" if owner == WHITE else "#ffffff"
+        self.canvas.create_oval(
+            cx - 18, cy - 18, cx + 18, cy + 18, fill=fill, outline="#000000"
+        )
+        if text:
+            self.canvas.create_text(cx, cy, text=text, fill=text_color)
