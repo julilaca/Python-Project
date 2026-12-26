@@ -1,12 +1,13 @@
-"""Draw the backgammon board and handle user clicks."""
+"""Draw the backgammon board and handle player clicks."""
 
 import tkinter as tk
+from game.ai import choose_random_move
 from game.board import BLACK, WHITE
 from game.rules import get_legal_moves
 
 
 class BoardView:
-    """Handle the game window, board drawing, player turns."""
+    """Handle the game window, board drawing, and player turns."""
 
     def __init__(self, root, board):
         """Set up the window, canvas, buttons, and starting game state."""
@@ -40,7 +41,7 @@ class BoardView:
 
     def handle_roll_dice(self):
         """Roll the dice, find legal moves, and update the display."""
-        if self.game_over:
+        if self.game_over or self.current_player != WHITE:
             return
 
         self.board.roll_dice()
@@ -50,25 +51,68 @@ class BoardView:
 
         if not self.legal_moves:
             self.switch_turn()
-            name = "White" if self.current_player == WHITE else "Black"
-            self.status_label.config(text=f"No legal moves. Turn: {name}")
+            self.status_label.config(text="no legal moves. Turn: Black")
         else:
             self.update_status()
 
         self.draw_board()
 
+    def run_ai_turn(self):
+        """Roll dice and play random valid moves for the AI player."""
+        if self.game_over or self.current_player != BLACK:
+            return
+
+        if not self.board.dice:
+            self.board.roll_dice()
+            self.legal_moves = get_legal_moves(self.board, BLACK)
+            self.update_status()
+            self.draw_board()
+            if not self.legal_moves:
+                self.switch_turn()
+                self.status_label.config(text="no legal moves. Turn: White")
+                return
+            self.root.after(600, self.run_ai_turn)
+            return
+
+        move = choose_random_move(self.legal_moves)
+        if move is None:
+            self.switch_turn()
+            self.draw_board()
+            return
+
+        start, end, die = move
+        self.board.make_move(BLACK, start, end, die)
+        self.draw_board()
+
+        if self.check_winner():
+            return
+
+        self.legal_moves = get_legal_moves(self.board, BLACK)
+        if not self.board.moves_left or not self.legal_moves:
+            self.switch_turn()
+        else:
+            self.update_status()
+            self.root.after(600, self.run_ai_turn)
+
     def switch_turn(self):
-        """Pass the turn to the other player and reset dice."""
+        """The turn goes to the other player and dice is reset."""
         self.current_player = BLACK if self.current_player == WHITE else WHITE
         self.selected_start = None
         self.legal_moves = []
         self.board.dice = []
         self.board.moves_left = []
-        self.roll_btn.pack(side=tk.LEFT, padx=10, before=self.status_label)
         self.update_status()
 
+        if self.current_player == BLACK:
+            self.roll_btn.pack_forget()
+            self.root.after(600, self.run_ai_turn)
+        else:
+            self.roll_btn.pack(
+                side=tk.LEFT, padx=10, before=self.status_label
+            )
+
     def check_winner(self):
-        """Check if the active player won and end the game if yes."""
+        """Check if the active player won and end the game if so."""
         if self.board.bear_off[self.current_player] == 15:
             name = "White" if self.current_player == WHITE else "Black"
             self.game_over = True
@@ -79,7 +123,7 @@ class BoardView:
         return False
 
     def update_status(self):
-        """Show current turn, dice, and remaining moves on screen."""
+        """Show the current turn, dice, and remaining moves on screen."""
         name = "White" if self.current_player == WHITE else "Black"
         dice_text = str(self.board.dice) if self.board.dice else "None"
         left_text = str(self.board.moves_left)
@@ -109,7 +153,11 @@ class BoardView:
 
     def on_canvas_click(self, click):
         """Select a checker or move it to the clicked destination."""
-        if self.game_over or not self.legal_moves:
+        if (
+            self.game_over
+            or self.current_player != WHITE
+            or not self.legal_moves
+        ):
             return
 
         clicked = self.pixel_to_location(click.x, click.y)
@@ -146,7 +194,7 @@ class BoardView:
         self.draw_board()
 
     def pixel_to_location(self, x, y):
-        """Convert click coordinates to a board spot."""
+        """Find which point, bar, or off area was clicked."""
         bar_x = 20 + 6 * 55
         if bar_x <= x <= bar_x + 50:
             return -1
