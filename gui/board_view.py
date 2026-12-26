@@ -1,4 +1,4 @@
-"""Draw the backgammon board and handle player clicks."""
+"""Draw the backgammon board and handle user clicks."""
 
 import tkinter as tk
 from game.board import BLACK, WHITE
@@ -6,7 +6,7 @@ from game.rules import get_legal_moves
 
 
 class BoardView:
-    """Handle the game window, board drawing, and player turns."""
+    """Handle the game window, board drawing, player turns."""
 
     def __init__(self, root, board):
         """Set up the window, canvas, buttons, and starting game state."""
@@ -17,6 +17,7 @@ class BoardView:
         self.current_player = WHITE
         self.selected_start = None
         self.legal_moves = []
+        self.game_over = False
 
         self.canvas = tk.Canvas(
             root, width=820, height=500, bg="#d9b38c", highlightthickness=0
@@ -39,14 +40,46 @@ class BoardView:
 
     def handle_roll_dice(self):
         """Roll the dice, find legal moves, and update the display."""
+        if self.game_over:
+            return
+
         self.board.roll_dice()
         self.selected_start = None
         self.legal_moves = get_legal_moves(self.board, self.current_player)
-        self.update_status()
+        self.roll_btn.pack_forget()
+
+        if not self.legal_moves:
+            self.switch_turn()
+            name = "White" if self.current_player == WHITE else "Black"
+            self.status_label.config(text=f"No legal moves. Turn: {name}")
+        else:
+            self.update_status()
+
         self.draw_board()
 
+    def switch_turn(self):
+        """Pass the turn to the other player and reset dice."""
+        self.current_player = BLACK if self.current_player == WHITE else WHITE
+        self.selected_start = None
+        self.legal_moves = []
+        self.board.dice = []
+        self.board.moves_left = []
+        self.roll_btn.pack(side=tk.LEFT, padx=10, before=self.status_label)
+        self.update_status()
+
+    def check_winner(self):
+        """Check if the active player won and end the game if yes."""
+        if self.board.bear_off[self.current_player] == 15:
+            name = "White" if self.current_player == WHITE else "Black"
+            self.game_over = True
+            self.legal_moves = []
+            self.selected_start = None
+            self.status_label.config(text=f"{name} wins the game!")
+            return True
+        return False
+
     def update_status(self):
-        """Show the current turn, dice, and remaining moves on screen."""
+        """Show current turn, dice, and remaining moves on screen."""
         name = "White" if self.current_player == WHITE else "Black"
         dice_text = str(self.board.dice) if self.board.dice else "None"
         left_text = str(self.board.moves_left)
@@ -76,7 +109,7 @@ class BoardView:
 
     def on_canvas_click(self, click):
         """Select a checker or move it to the clicked destination."""
-        if not self.legal_moves:
+        if self.game_over or not self.legal_moves:
             return
 
         clicked = self.pixel_to_location(click.x, click.y)
@@ -89,11 +122,17 @@ class BoardView:
                 if start == self.selected_start and end == clicked:
                     self.board.make_move(self.current_player, start, end, die)
                     break
+
             self.selected_start = None
-            self.legal_moves = get_legal_moves(
-                self.board, self.current_player
-            )
-            self.update_status()
+            if not self.check_winner():
+                self.legal_moves = get_legal_moves(
+                    self.board, self.current_player
+                )
+                if not self.board.moves_left or not self.legal_moves:
+                    self.switch_turn()
+                else:
+                    self.update_status()
+
             self.draw_board()
             return
 
@@ -107,7 +146,7 @@ class BoardView:
         self.draw_board()
 
     def pixel_to_location(self, x, y):
-        """Convert click x,y coordinates to a point, bar, or tray."""
+        """Convert click coordinates to a board spot."""
         bar_x = 20 + 6 * 55
         if bar_x <= x <= bar_x + 50:
             return -1
