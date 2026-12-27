@@ -2,23 +2,27 @@
 
 import tkinter as tk
 from game.ai import choose_random_move
-from game.board import BLACK, WHITE
+from game.board import BLACK, WHITE, Board
 from game.rules import get_legal_moves
+from game.storage import load_game, save_game
 
 
 class BoardView:
-    """Handle the game window, board drawing, and player turns."""
+    """Handle the game window, board drawing, matches, and saving."""
 
-    def __init__(self, root, board):
-        """Set up the window, canvas, buttons, and starting game state."""
+    def __init__(self, root, board, match_target=3):
+        """Set up the window, canvas, buttons, and starting match state."""
         self.root = root
         self.board = board
         self.root.title("Backgammon")
 
+        self.match_target = match_target
+        self.scores = {WHITE: 0, BLACK: 0}
         self.current_player = WHITE
         self.selected_start = None
         self.legal_moves = []
         self.game_over = False
+        self.match_over = False
 
         self.canvas = tk.Canvas(
             root, width=820, height=500, bg="#d9b38c", highlightthickness=0
@@ -32,12 +36,123 @@ class BoardView:
         self.roll_btn = tk.Button(
             controls, text="Roll Dice", command=self.handle_roll_dice
         )
-        self.roll_btn.pack(side=tk.LEFT, padx=10)
+        self.roll_btn.pack(side=tk.LEFT, padx=8)
+
+        self.next_btn = tk.Button(
+            controls, text="Next Game", command=self.start_next_game
+        )
+
+        self.save_btn = tk.Button(
+            controls, text="Save", command=self.handle_save
+        )
+        self.save_btn.pack(side=tk.LEFT, padx=8)
+
+        self.load_btn = tk.Button(
+            controls, text="Load", command=self.handle_load
+        )
+        self.load_btn.pack(side=tk.LEFT, padx=8)
+
+        self.score_label = tk.Label(controls, text="", font=("Arial", 11))
+        self.score_label.pack(side=tk.LEFT, padx=10)
 
         self.status_label = tk.Label(controls, text="", font=("Arial", 11))
         self.status_label.pack(side=tk.LEFT, padx=10)
 
+        self.update_score_label()
+        self.update_status()
         self.draw_board()
+
+    def handle_save(self):
+        """Save current game and match progress."""
+        save_game(
+            self.board, self.current_player, self.scores, self.match_target
+        )
+        self.status_label.config(text="Game saved.")
+
+    def handle_load(self):
+        """Load the last saved game and match progress."""
+        loaded = load_game(self.board)
+        if loaded is None:
+            self.status_label.config(text="No save file found.")
+            return
+
+        self.current_player, self.scores, self.match_target = loaded
+        self.selected_start = None
+        self.game_over = (
+            self.board.bear_off[WHITE] == 15
+            or self.board.bear_off[BLACK] == 15
+        )
+        self.match_over = (
+            self.scores[WHITE] >= self.match_target
+            or self.scores[BLACK] >= self.match_target
+        )
+        self.legal_moves = (
+            get_legal_moves(self.board, self.current_player)
+            if self.board.dice and not self.game_over
+            else []
+        )
+
+        self.next_btn.pack_forget()
+        if self.game_over:
+            self.roll_btn.pack_forget()
+            self.next_btn.config(
+                text="New Match" if self.match_over else "Next Game"
+            )
+            self.next_btn.pack(
+                side=tk.LEFT, padx=8, before=self.save_btn
+            )
+        elif self.current_player == WHITE and not self.board.dice:
+            self.roll_btn.pack(side=tk.LEFT, padx=8, before=self.save_btn)
+        else:
+            self.roll_btn.pack_forget()
+
+        self.update_score_label()
+        self.update_status()
+        self.draw_board()
+
+        if not self.game_over and self.current_player == BLACK:
+            self.root.after(600, self.run_ai_turn)
+
+    def start_next_game(self):
+        """Reset the board for the next game or match."""
+        fresh = Board()
+        self.board.points = fresh.points
+        self.board.bar = fresh.bar
+        self.board.bear_off = fresh.bear_off
+        self.board.dice = []
+        self.board.moves_left = []
+
+        if self.match_over:
+            self.scores = {WHITE: 0, BLACK: 0}
+            self.match_over = False
+
+        self.current_player = WHITE
+        self.selected_start = None
+        self.legal_moves = []
+        self.game_over = False
+
+        self.next_btn.pack_forget()
+        self.roll_btn.pack(side=tk.LEFT, padx=8, before=self.save_btn)
+        self.update_score_label()
+        self.update_status()
+        self.draw_board()
+
+    def get_win_points(self, winner, loser):
+        """Calculate match points for the type of win"""
+        if self.board.bear_off[loser] > 0:
+            return 1, "Single"
+        loser_in_winner_home = False
+        if winner == WHITE:
+            loser_in_winner_home = any(
+                self.board.points[i] < 0 for i in range(18, 24)
+            )
+        else:
+            loser_in_winner_home = any(
+                self.board.points[i] > 0 for i in range(0, 6)
+            )
+        if self.board.bar[loser] > 0 or loser_in_winner_home:
+            return 3, "Backgammon"
+        return 2, "Gammon"
 
     def handle_roll_dice(self):
         """Roll the dice, find legal moves, and update the display."""
@@ -107,20 +222,47 @@ class BoardView:
             self.roll_btn.pack_forget()
             self.root.after(600, self.run_ai_turn)
         else:
-            self.roll_btn.pack(
-                side=tk.LEFT, padx=10, before=self.status_label
-            )
+            self.roll_btn.pack(side=tk.LEFT, padx=8, before=self.save_btn)
 
     def check_winner(self):
-        """Check if the active player won and end the game if so."""
+        """Check if the active player won the game or the match."""
         if self.board.bear_off[self.current_player] == 15:
-            name = "White" if self.current_player == WHITE else "Black"
+            winner = self.current_player
+            loser = BLACK if winner == WHITE else WHITE
+            winner_name = "White" if winner == WHITE else "Black"
+
+            pts, win_type = self.get_win_points(winner, loser)
+            self.scores[winner] += pts
             self.game_over = True
             self.legal_moves = []
             self.selected_start = None
-            self.status_label.config(text=f"{name} wins the game!")
+            self.roll_btn.pack_forget()
+
+            if self.scores[winner] >= self.match_target:
+                self.match_over = True
+                self.next_btn.config(text="New Match")
+                self.status_label.config(
+                    text=f"{winner_name} wins match ({win_type}, +{pts})!"
+                )
+            else:
+                self.next_btn.config(text="Next Game")
+                self.status_label.config(
+                    text=f"{winner_name} wins game ({win_type}, +{pts})!"
+                )
+
+            self.next_btn.pack(side=tk.LEFT, padx=8, before=self.save_btn)
+            self.update_score_label()
             return True
         return False
+
+    def update_score_label(self):
+        """Display current match score and target."""
+        self.score_label.config(
+            text=(
+                f"score W:{self.scores[WHITE]}  B:{self.scores[BLACK]} "
+                f"(to {self.match_target})"
+            )
+        )
 
     def update_status(self):
         """Show the current turn, dice, and remaining moves on screen."""
